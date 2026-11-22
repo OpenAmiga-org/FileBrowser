@@ -19,7 +19,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LHA="${LHA:-$HOME/linux_archivers/lha/lha}"
 ARCEDIT="${ARCEDIT:-$HOME/arcedit/bin/arcedit}"
 OUT="${OUT:-$HOME/build/filebrowser}"
-IMAGE=walkero/amigagccondocker:os4-gcc15-3.6.1
+IMAGE=walkero/amigagccondocker:os4-gcc15-3.7.0
 I="$ROOT/package/icons"
 
 ver=$(sed -n 's/^#define FILEBROWSER_VERSION *\([0-9]*\).*/\1/p' "$ROOT/src/FileBrowser.h").$(sed -n 's/^#define FILEBROWSER_REVISION *\([0-9]*\).*/\1/p' "$ROOT/src/FileBrowser.h")

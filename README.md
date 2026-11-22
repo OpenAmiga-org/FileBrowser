@@ -53,7 +53,7 @@ by name.
                                    # (Replace file form, OS4DEPOT_EMAIL set)
 
 `make_lha.sh` cross-builds the demo in the walkero AmigaOS 4 GCC docker
-image (`walkero/amigagccondocker:os4-gcc15-3.6.1`), checks that the
+image (`walkero/amigagccondocker:os4-gcc15-3.7.0`), checks that the
 readme's version matches `FILEBROWSER_VERSION`/`FILEBROWSER_REVISION` in
 `FileBrowser.h`, sets the Amiga protection bits with arcedit and updates
 the changelog here.
