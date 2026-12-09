@@ -9,8 +9,14 @@ page's "Replace file" link and sends to that form (its action and its
 f_replaces value), otherwise it sends a new file.
 
   tools/os4depot_submit.py           show what would be sent (nothing is sent)
-  tools/os4depot_submit.py --send    send it (multipart POST, like the web form);
-                                     OS4DEPOT_EMAIL must be set (it is sent hidden)
+  tools/os4depot_submit.py --send    send it (multipart POST, like the web form)
+
+The email is never in the readme or the archive: it comes from
+OS4DEPOT_EMAIL, else email= in ~/openamiga-rules/os4depot.conf (not in any
+repository), and is sent with "Hide from view" ticked.
+
+The form unescapes backslashes in posted values (like PHP stripslashes),
+so every backslash is sent doubled.
 
 Run tools/make_lha.sh first (OUT, default ~/build/filebrowser).
 """
@@ -27,6 +33,17 @@ README = os.path.join(ROOT, "package", "FileBrowser.readme")
 SITE = "https://os4depot.net/"
 PUBLISHED = "development/library/gui/filebrowser.lha"
 AGENT = "Mozilla/5.0 (compatible; os4depot-submit)"
+
+
+def email():
+    if os.environ.get("OS4DEPOT_EMAIL"):
+        return os.environ["OS4DEPOT_EMAIL"]
+    conf = os.path.expanduser("~/openamiga-rules/os4depot.conf")
+    if os.path.exists(conf):
+        for line in open(conf):
+            if line.startswith("email="):
+                return line.split("=", 1)[1].strip()
+    return ""
 
 
 def fetch(url):
@@ -62,7 +79,7 @@ fields = [
     ("f_version", meta["version"]),
     ("f_author", meta["author"]),
     ("f_submitter", meta["submitter"]),
-    ("f_email", os.environ.get("OS4DEPOT_EMAIL", "")),
+    ("f_email", email()),
     ("f_hideemail", "on"),
     ("f_url", meta["url"]),
     ("f_donateurl", ""),
@@ -82,7 +99,8 @@ fields = [
 
 print(("REPLACE " if REPLACES else "NEW ") + f"POST {URL}")
 for name, value in fields:
-    shown = f"<readme body, {len(value)} chars>" if name == "f_text" else value
+    shown = f"<readme body, {len(value)} chars>" if name == "f_text" else \
+            ("<set, hidden>" if value else "<MISSING>") if name == "f_email" else value
     print(f"  {name:17} = {shown!r}")
 print(f"  {'f_userfile':17} = @{ARCHIVE} ({os.path.getsize(ARCHIVE)} bytes)")
 assert len(meta["description"]) <= 50 and len(meta["name"]) <= 20
@@ -90,12 +108,12 @@ assert len(meta["description"]) <= 50 and len(meta["name"]) <= 20
 if "--send" not in sys.argv:
     print("\n(dry run: nothing sent)")
     sys.exit(0)
-if not os.environ.get("OS4DEPOT_EMAIL"):
-    sys.exit("not sent: OS4DEPOT_EMAIL missing")
+if not email():
+    sys.exit("not sent: no email (OS4DEPOT_EMAIL or ~/openamiga-rules/os4depot.conf)")
 
 cmd = ["curl", "-sS", "-o", "/dev/stdout", "-w", "\nHTTP %{http_code}\n", "--max-time", "600", "-A", AGENT]
 for name, value in fields:
-    cmd += ["--form-string", f"{name}={value}"]
+    cmd += ["--form-string", f"{name}={value.replace(chr(92), chr(92) * 2)}"]
 cmd += ["-F", f"f_userfile=@{ARCHIVE};type=application/x-lha;filename=filebrowser.lha", URL]
 # the form is ISO-8859-15: send the values as Latin-1 bytes ("Björn"), not UTF-8
 cmd = [c.encode("latin-1") for c in cmd]
