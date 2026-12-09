@@ -80,8 +80,13 @@ the changelog here.
   the frame, the cells and the scroll bar are painted too, so nothing of
   the list view shows through after switching.
 - The scroll bar is a scroller.gadget, as in the list view; input on it is
-  passed on with the mouse position moved to the scroller's box. Without
-  gadgets/scroller.gadget the class draws its own bar.
+  passed on with the mouse position moved to the scroller's box.
+- `FILEBROWSER_Lock` is a semaphore the gadget holds while it handles
+  input or draws (also from input.device), so a program can free nodes
+  and icons without the gadget drawing them at the same time.
+- Icon mode also answers GM_HELPTEST, GM_KEYTEST and GM_QUERY itself (the
+  ListBrowser would answer them from its hidden list layout), and a click
+  sends OM_NOTIFY with the selection, as in details mode.
 - Icons come from your `FILEBROWSER_IconHook` (a `struct DiskObject` you
   own; it may be called from input.device, so no DOS I/O in it), drawn
   with `DrawIconState()` bottom aligned like Workbench. With
