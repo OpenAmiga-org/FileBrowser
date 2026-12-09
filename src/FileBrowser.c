@@ -46,6 +46,19 @@
 **             like the list view (own bar only if the class can't be
 **             opened); everything icon mode draws is clipped to the gadget
 **             and to the inside of the window's borders
+**  2026-12-09 orgin, 1.3: FILEBROWSER_Lock (a semaphore held while the
+**             gadget handles input or renders, so the application can free
+**             nodes and icons safely); back to details mode with proper
+**             OM_SET messages; icons clamped to their cell; the scroller
+**             placed by its real width; a disabled gadget looks ghosted;
+**             OM_NOTIFY with the selection on release; GM_HELPTEST,
+**             GM_KEYTEST and GM_QUERY (hint) not answered from the list
+**             layout in icon mode; the lasso scrolls on while the pointer
+**             rests past the edge; a double-click survives the list being
+**             attached again; an aborted lasso is erased; no stale node
+**             on a click; OM_UPDATE's flags kept; the offscreen buffer is
+**             freed in details mode; the hand-drawn fallback scroll bar is
+**             gone (scroller.gadget is required)
 */
 
 #include <exec/types.h>
@@ -101,8 +114,6 @@ struct FBData
  struct Node *lastClickNode;
  uint32 lastSecs, lastMics;
  BOOL   moved, collapseOnRelease;
- BOOL   sbDrag;
- int32  sbGrab;
  Object *scroller;                /* scroller.gadget in icon mode (NULL: own bar) */
  BOOL   sbChild;                  /* the scroller is the active part */
  int32  sbUnit;                   /* pixels per scroller unit */
@@ -111,6 +122,7 @@ struct FBData
  struct BitMap *buf;              /* offscreen buffer for the cell area */
  int32  bufW, bufH;
  int32  lx0, ly0, lx1, ly1;       /* lasso corners, content coordinates */
+ struct SignalSemaphore lock;     /* FILEBROWSER_Lock: held while handling input and rendering (1.3) */
 };
 
 static struct Library *ScrollerClassBase; /* keeps the scroller.gadget class loaded */
@@ -325,6 +337,12 @@ static BOOL NodeVisualSize(struct FBData *d, Object *o, struct RastPort *rp, str
 /* layout                                                                   */
 /****************************************************************************/
 
+/* how far one wheel click scrolls: half a cell, at least 8 pixels */
+static int32 WheelStep(struct FBData *d)
+{
+ return d->cellH / 2 > 8 ? d->cellH / 2 : 8;
+}
+
 /*
 ** Recalculate the icon mode layout from the gadget box, font and list:
 ** cell size, columns, rows, scroll bar and the visible text columns.
@@ -359,7 +377,7 @@ static void Layout(struct FBData *d, Object *o, struct GadgetInfo *gi, struct Ra
  }
  d->sb.Width = d->scroller && d->sbW ? d->sbW : FB_SBWIDTH;
  d->sb.Height = d->box.Height - 4;
- d->sb.Left = d->box.Left + d->box.Width - 2 - FB_SBWIDTH;
+ d->sb.Left = d->box.Left + d->box.Width - 2 - d->sb.Width; /* the width it has, not the fallback (1.3) */
  d->sb.Top = d->box.Top + 2;
 
  d->area.Left = d->box.Left + 2;
@@ -434,7 +452,7 @@ static void Layout(struct FBData *d, Object *o, struct GadgetInfo *gi, struct Ra
  {
   int32 delta;
   d->sbUnit = d->contentH / FB_SBMAX + 1;
-  delta = (d->cellH / 2 > 8 ? d->cellH / 2 : 8) / d->sbUnit;
+  delta = WheelStep(d) / d->sbUnit;
   IIntuition->SetAttrs(d->scroller,
    GA_Left, d->sb.Left, GA_Top, d->sb.Top, GA_Width, d->sb.Width, GA_Height, d->sb.Height,
    SCROLLER_Total, d->contentH / d->sbUnit,
@@ -473,6 +491,15 @@ static int32 MaxTop(struct FBData *d)
  int32 m = d->contentH - d->area.Height;
  return m < 0 ? 0 : m;
 }
+
+/* the scroll position inside 0 .. MaxTop() (1.3) */
+static void ClampTop(struct FBData *d)
+{
+ if(d->topY > MaxTop(d)) d->topY = MaxTop(d);
+ if(d->topY < 0) d->topY = 0;
+}
+
+
 
 /*
 ** Box of cell index in content coordinates (not scrolled).
@@ -515,8 +542,7 @@ static void MakeVisible(struct FBData *d, int32 index)
  y = (index / d->cols) * d->cellH;
  if(y < d->topY) d->topY = y;
  else if(y + d->cellH > d->topY + d->area.Height) d->topY = y + d->cellH - d->area.Height;
- if(d->topY > MaxTop(d)) d->topY = MaxTop(d);
- if(d->topY < 0) d->topY = 0;
+ ClampTop(d);
 }
 
 /****************************************************************************/
@@ -564,60 +590,15 @@ static void Bevel(struct RastPort *rp, struct DrawInfo *dri, struct IBox *b, BOO
 }
 
 /*
-** Draw the icon mode scroll bar (frame and knob).
+** Draw the icon mode scroll bar: scroller.gadget, which is part of the OS;
+** while it is being used it draws itself. (The hand-drawn fallback bar for
+** a missing scroller.gadget is gone, 1.3.)
 */
-static void RenderScrollBar(struct FBData *d, struct GadgetInfo *gi, struct RastPort *rp, struct DrawInfo *dri)
+static void RenderScrollBar(struct FBData *d, struct GadgetInfo *gi, struct RastPort *rp)
 {
- struct IBox knob;
- int32 maxTop = MaxTop(d);
-
- if(d->scroller)
+ if(d->scroller && !d->sbChild)
  {
-  /* while it is being used it draws itself */
-  if(!d->sbChild) IIntuition->IDoMethod(d->scroller, GM_RENDER, gi, rp, GREDRAW_REDRAW);
-  return;
- }
-
- IGraphics->SetAPen(rp, dri->dri_Pens[SHADOWPEN]);
- IGraphics->RectFill(rp, d->sb.Left, d->sb.Top, d->sb.Left + d->sb.Width - 1, d->sb.Top + d->sb.Height - 1);
- Bevel(rp, dri, &d->sb, TRUE);
-
- knob.Left = d->sb.Left + 1;
- knob.Width = d->sb.Width - 2;
- if(d->contentH <= d->area.Height || maxTop == 0)
- {
-  knob.Top = d->sb.Top + 1;
-  knob.Height = d->sb.Height - 2;
- }
- else
- {
-  knob.Height = (d->sb.Height - 2) * d->area.Height / d->contentH;
-  if(knob.Height < 8) knob.Height = 8;
-  knob.Top = d->sb.Top + 1 + (int32)((int64)d->topY * (d->sb.Height - 2 - knob.Height) / maxTop);
- }
- IGraphics->SetAPen(rp, dri->dri_Pens[BACKGROUNDPEN]);
- IGraphics->RectFill(rp, knob.Left, knob.Top, knob.Left + knob.Width - 1, knob.Top + knob.Height - 1);
- Bevel(rp, dri, &knob, FALSE);
-}
-
-/*
-** Box of the scroll bar knob for the current scroll position.
-*/
-static void KnobBox(struct FBData *d, struct IBox *knob)
-{
- int32 maxTop = MaxTop(d);
- knob->Left = d->sb.Left + 1;
- knob->Width = d->sb.Width - 2;
- if(d->contentH <= d->area.Height || maxTop == 0)
- {
-  knob->Top = d->sb.Top + 1;
-  knob->Height = d->sb.Height - 2;
- }
- else
- {
-  knob->Height = (d->sb.Height - 2) * d->area.Height / d->contentH;
-  if(knob->Height < 8) knob->Height = 8;
-  knob->Top = d->sb.Top + 1 + (int32)((int64)d->topY * (d->sb.Height - 2 - knob->Height) / maxTop);
+  IIntuition->IDoMethod(d->scroller, GM_RENDER, gi, rp, GREDRAW_REDRAW);
  }
 }
 
@@ -667,6 +648,20 @@ static void DrawCells(struct FBData *d, Object *o, struct DrawInfo *dri, struct 
    struct DiskObject *dobj = NodeIcon(d, o, n);
    int32 w, h;
    BOOL scaled = NodeVisualSize(d, o, rp, n, &w, &h);
+   {
+    /* never larger than the cell's image box: drawn into the offscreen
+       buffer (a rastport without clipping), anything bigger would be
+       drawn outside its bitmap (1.3) */
+    int32 maxw = b.Width - 2 * FB_PAD, maxh = d->imgH;
+    if(dobj && w > 0 && maxw > 0 && maxh > 0 && (w > maxw || h > maxh))
+    {
+     if(w * maxh > h * maxw) { h = h * maxw / w; w = maxw; }
+     else { w = w * maxh / h; h = maxh; }
+     if(w < 1) w = 1;
+     if(h < 1) h = 1;
+     scaled = TRUE;
+    }
+   }
    if(dobj && w > 0)
    {
     /* with its own alpha; bottom aligned like Workbench. icon.library
@@ -678,7 +673,7 @@ static void DrawCells(struct FBData *d, Object *o, struct DrawInfo *dri, struct 
                          scaled ? ICONDRAWA_Height : TAG_IGNORE, h,
                          TAG_DONE);
    }
-   else if((image = NodeImage(n)))
+   else if((image = NodeImage(n)) && image->Width <= b.Width && image->Height <= d->imgH) /* fits the cell (1.3) */
    {
     /* bottom aligned like the icons, so nothing moves when an icon replaces it */
     IIntuition->DrawImageState(rp, image, b.Left + (b.Width - image->Width) / 2,
@@ -776,7 +771,7 @@ static void RenderIcons(struct FBData *d, Object *o, struct GadgetInfo *gi, stru
  else if(d->labels && d->labels->lh_Head->ln_Succ)
  {
   uint32 flags = 0, pen = 0;
-  IListBrowser->GetListBrowserNodeAttrs(d->labels->lh_Head, LBNA_Flags, &flags, LBNA_Column, 1, LBNCA_BGPen, &pen, TAG_DONE);
+  IListBrowser->GetListBrowserNodeAttrs(d->labels->lh_Head, LBNA_Flags, &flags, LBNA_Column, 0, LBNCA_BGPen, &pen, TAG_DONE);
   if(flags & LBFLG_CUSTOMPENS) bg = pen;
  }
 
@@ -814,7 +809,18 @@ static void RenderIcons(struct FBData *d, Object *o, struct GadgetInfo *gi, stru
   PopClip(rp, cregion, cold);
  }
 
- RenderScrollBar(d, gi, rp, dri);
+ RenderScrollBar(d, gi, rp);
+
+ /* disabled: the usual ghosting pattern over everything (1.3) */
+ if(((struct Gadget *)o)->Flags & GFLG_DISABLED)
+ {
+  static uint16 ghost[] = { 0x2222, 0x8888 };
+  SetAfPt(rp, ghost, 1);
+  IGraphics->SetDrMd(rp, JAM1);
+  IGraphics->SetAPen(rp, dri->dri_Pens[SHADOWPEN]);
+  IGraphics->RectFill(rp, d->box.Left, d->box.Top, d->box.Left + d->box.Width - 1, d->box.Top + d->box.Height - 1);
+  SetAfPt(rp, NULL, 0);
+ }
  PopClip(rp, region, old);
 }
 
@@ -910,11 +916,25 @@ static BOOL SetAttrs(struct FBData *d, struct TagItem *tags, BOOL *modeChanged)
     d->labels = (tag->ti_Data == (uint32)~0) ? NULL : (struct List *)tag->ti_Data;
     d->selIndex = -1;
     d->selNode = NULL;
-    d->lastClickNode = NULL;
+    /* the same rows attached again (a thumbnail came in): a double-click
+       across it still counts; a row that is gone doesn't (1.3) */
+    if(d->lastClickNode != NULL)
+    {
+     struct Node *n = NULL;
+     if(d->labels != NULL)
+     {
+      for(n = d->labels->lh_Head; n->ln_Succ != NULL && n != d->lastClickNode; n = n->ln_Succ);
+      if(n->ln_Succ == NULL) n = NULL;
+     }
+     d->lastClickNode = n;
+    }
     redraw = TRUE;
     break;
    case LISTBROWSER_MultiSelect:
     d->multiSelect = tag->ti_Data ? TRUE : FALSE;
+    break;
+   case GA_Disabled:
+    redraw = TRUE; /* the ghosted look comes and goes (1.3) */
     break;
    case LISTBROWSER_PersistSelect:
     d->persistSelect = tag->ti_Data ? TRUE : FALSE;
@@ -1027,7 +1047,6 @@ static uint32 GoActive(Class *cl, Object *o, struct gpInput *gpi)
  struct FBData *d = INST_DATA(cl, o);
  struct InputEvent *ie = gpi->gpi_IEvent;
  int32 x, y, idx;
- struct IBox knob;
 
  if(ie == NULL) return GMR_NOREUSE;
 
@@ -1038,7 +1057,6 @@ static uint32 GoActive(Class *cl, Object *o, struct gpInput *gpi)
  x = d->box.Left + gpi->gpi_Mouse.X;
  y = d->box.Top + gpi->gpi_Mouse.Y;
 
- d->sbDrag = FALSE;
  d->moved = FALSE;
  d->collapseOnRelease = FALSE;
 
@@ -1055,19 +1073,13 @@ static uint32 GoActive(Class *cl, Object *o, struct gpInput *gpi)
     struct gpGoInactive gpgi = { GM_GOINACTIVE, gpi->gpi_GInfo, FALSE };
     IIntuition->IDoMethodA(d->scroller, (Msg)&gpgi);
     d->sbChild = FALSE;
+    /* not active after all: no GM_GOINACTIVE follows to clear it (1.3) */
+    ((struct Gadget *)o)->Flags &= ~GFLG_SELECTED;
    }
    return r;
   }
-  KnobBox(d, &knob);
-  if(y < knob.Top) d->topY -= d->area.Height;
-  else if(y >= knob.Top + knob.Height) d->topY += d->area.Height;
-  else
-  {
-   d->sbDrag = TRUE;
-   d->sbGrab = y - knob.Top;
-  }
-  Redraw(d, o, gpi->gpi_GInfo);
-  return GMR_MEACTIVE;
+  ((struct Gadget *)o)->Flags &= ~GFLG_SELECTED;
+  return GMR_NOREUSE; /* no scroller.gadget: nothing to use here */
  }
 
  idx = IndexAt(d, x, y);
@@ -1097,8 +1109,16 @@ static uint32 GoActive(Class *cl, Object *o, struct gpInput *gpi)
  else
  {
   struct Node *node = NodeAt(d->labels, idx);
-  BOOL shift = (ie->ie_Qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) ? TRUE : FALSE;
-  BOOL dbl = (node == d->lastClickNode) &&
+  BOOL shift, dbl;
+  if(node == NULL)
+  {
+   /* the layout is older than the list (labels changed, not drawn yet):
+      the click hits nothing (1.3) */
+   ((struct Gadget *)o)->Flags &= ~GFLG_SELECTED;
+   return GMR_NOREUSE;
+  }
+  shift = (ie->ie_Qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) ? TRUE : FALSE;
+  dbl = (node == d->lastClickNode) &&
              IIntuition->DoubleClick(d->lastSecs, d->lastMics, ie->ie_TimeStamp.Seconds, ie->ie_TimeStamp.Microseconds);
 
   if(dbl)
@@ -1150,8 +1170,7 @@ static uint32 GoActive(Class *cl, Object *o, struct gpInput *gpi)
 static void LassoToPointer(struct FBData *d, int32 x, int32 y)
 {
  int32 ny;
- if(d->topY > MaxTop(d)) d->topY = MaxTop(d);
- if(d->topY < 0) d->topY = 0;
+ ClampTop(d);
  /* the corner stays inside the view (it scrolls while the pointer is
     past the top or bottom), so the box is always seen */
  if(x < d->area.Left) x = d->area.Left;
@@ -1170,6 +1189,23 @@ static void LassoToPointer(struct FBData *d, int32 x, int32 y)
  d->lx1 = x;
  d->ly1 = ny;
  LassoSelect(d);
+}
+
+/*
+** Tell the gadget's ICA target (and window.class) about the selection, as
+** the listbrowser does in list mode: GA_ID, LISTBROWSER_Selected and
+** LISTBROWSER_SelectedNode (1.3). interim: OPUF_INTERIM while dragging.
+*/
+static void NotifySelection(struct FBData *d, Object *o, struct GadgetInfo *gi, BOOL interim)
+{
+ struct TagItem tags[] =
+ {
+  { GA_ID, ((struct Gadget *)o)->GadgetID },
+  { LISTBROWSER_Selected, (uint32)d->selIndex },
+  { LISTBROWSER_SelectedNode, (uint32)d->selNode },
+  { TAG_DONE, 0 }
+ };
+ IIntuition->IDoMethod(o, OM_NOTIFY, tags, gi, interim ? OPUF_INTERIM : 0);
 }
 
 /*
@@ -1195,9 +1231,8 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *gpi)
     the lasso's corner stays at the pointer */
  if(ie->ie_Class == IECLASS_MOUSEWHEEL && ie->ie_Y != 0)
  {
-  d->topY += ie->ie_Y * (d->cellH / 2 > 8 ? d->cellH / 2 : 8);
-  if(d->topY > MaxTop(d)) d->topY = MaxTop(d);
-  if(d->topY < 0) d->topY = 0;
+  d->topY += ie->ie_Y * WheelStep(d);
+  ClampTop(d);
   if(d->lasso) LassoToPointer(d, x, y);
   Redraw(d, o, gpi->gpi_GInfo);
   return GMR_MEACTIVE;
@@ -1208,11 +1243,6 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *gpi)
   switch(ie->ie_Code)
   {
    case IECODE_LBUTTON | IECODE_UP_PREFIX:
-    if(d->sbDrag)
-    {
-     d->sbDrag = FALSE;
-     return GMR_NOREUSE;
-    }
     if(d->lasso)
     {
      d->lasso = FALSE;
@@ -1225,6 +1255,7 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *gpi)
      Redraw(d, o, gpi->gpi_GInfo);
     }
     *gpi->gpi_Termination = d->selIndex;
+    NotifySelection(d, o, gpi->gpi_GInfo, FALSE);
     return GMR_NOREUSE | GMR_VERIFY;
 
    case IECODE_RBUTTON:
@@ -1233,23 +1264,9 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *gpi)
      d->lasso = FALSE;
      Redraw(d, o, gpi->gpi_GInfo);
     }
-    d->sbDrag = FALSE;
     return GMR_REUSE;
 
    case IECODE_NOBUTTON:
-    if(d->sbDrag)
-    {
-     int32 track = d->sb.Height - 2;
-     struct IBox knob;
-     KnobBox(d, &knob);
-     if(track > knob.Height && MaxTop(d) > 0)
-     {
-      int32 pos = y - d->sb.Top - 1 - d->sbGrab;
-      d->topY = (int32)((int64)pos * MaxTop(d) / (track - knob.Height));
-      Redraw(d, o, gpi->gpi_GInfo);
-     }
-    }
-    else
     {
      /* An application's drag & drop handler clears GFLG_SELECTED when a drag starts:
         then the selection must stay as it is (no narrowing on release) */
@@ -1274,6 +1291,17 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *gpi)
     break;
   }
  }
+ else if(ie->ie_Class == IECLASS_TIMER && d->lasso &&
+         (((struct Gadget *)o)->Flags & GFLG_SELECTED) &&
+         (y < d->area.Top || y >= d->area.Top + d->area.Height))
+ {
+  /* the pointer stands still past the top or bottom: keep scrolling
+     (Intuition's timer events, about 10 a second) (1.3) */
+  int32 before = d->topY;
+  d->topY += y < d->area.Top ? -d->lineH : d->lineH;
+  LassoToPointer(d, x, y);
+  if(d->topY != before) Redraw(d, o, gpi->gpi_GInfo);
+ }
  return GMR_MEACTIVE;
 }
 
@@ -1287,9 +1315,8 @@ static uint32 HandleScroll(Class *cl, Object *o, struct gpInput *gpi)
  if(ie && ie->ie_Class == IECLASS_MOUSEWHEEL && ie->ie_Y != 0)
  {
   struct Window *win = gpi->gpi_GInfo ? gpi->gpi_GInfo->gi_Window : NULL;
-  d->topY += ie->ie_Y * (d->cellH / 2 > 8 ? d->cellH / 2 : 8);
-  if(d->topY > MaxTop(d)) d->topY = MaxTop(d);
-  if(d->topY < 0) d->topY = 0;
+  d->topY += ie->ie_Y * WheelStep(d);
+  ClampTop(d);
   /* scrolling while a lasso is dragged: its free corner stays at the
      pointer, so the box grows or shrinks with the content */
   if(d->lasso && win) LassoToPointer(d, win->MouseX, win->MouseY);
@@ -1307,7 +1334,38 @@ static uint32 HandleScroll(Class *cl, Object *o, struct gpInput *gpi)
 ** in icon mode rendering, hit testing, input and the selection related
 ** attributes are handled here.
 */
+static uint32 DispatchMethod(Class *cl, Object *o, Msg msg);
+
+/*
+** Input handling and rendering (input.device or the application) hold the
+** FILEBROWSER_Lock semaphore, so the application can't free nodes or icons
+** while they are drawn (1.3). OM_SET/OM_UPDATE don't: they may render with
+** the application's task while it holds layer locks, and the application
+** never holds the semaphore over gadget calls.
+*/
 static uint32 Dispatch(Class *cl, Object *o, Msg msg)
+{
+ switch(msg->MethodID)
+ {
+  case GM_RENDER:
+  case GM_GOACTIVE:
+  case GM_HANDLEINPUT:
+  case GM_HANDLESCROLL:
+  case GM_GOINACTIVE:
+  {
+   struct FBData *d = INST_DATA(cl, o);
+   uint32 result;
+   IExec->ObtainSemaphore(&d->lock);
+   result = DispatchMethod(cl, o, msg);
+   IExec->ReleaseSemaphore(&d->lock);
+   return result;
+  }
+  default:
+   return DispatchMethod(cl, o, msg);
+ }
+}
+
+static uint32 DispatchMethod(Class *cl, Object *o, Msg msg)
 {
  struct FBData *d;
  uint32 result;
@@ -1320,6 +1378,7 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
    {
     d = INST_DATA(cl, (Object *)result);
     IUtility->ClearMem(d, sizeof(*d));
+    IExec->InitSemaphore(&d->lock);
     d->mode = FBVM_DETAILS;
     d->cellChars = 14;
     d->bgPen = -1;
@@ -1343,8 +1402,12 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
    if(d->mode == FBVM_ICONS)
    {
     /* keep the listbrowser's state current, but don't let it draw */
-    struct opSet copy = *ops;
-    copy.ops_GInfo = NULL;
+    /* as an opUpdate: OM_UPDATE's opu_Flags (OPUF_INTERIM) are kept (1.3) */
+    struct opUpdate copy;
+    copy.MethodID = msg->MethodID;
+    copy.opu_AttrList = ops->ops_AttrList;
+    copy.opu_GInfo = NULL;
+    copy.opu_Flags = msg->MethodID == OM_UPDATE ? ((struct opUpdate *)msg)->opu_Flags : 0;
     result = IIntuition->IDoSuperMethodA(cl, o, (Msg)&copy);
    }
    else
@@ -1353,6 +1416,17 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
    }
 
    redraw = SetAttrs(d, ops->ops_AttrList, &modeChanged);
+
+   if(modeChanged && d->mode == FBVM_DETAILS && d->buf)
+   {
+    /* the icon view's offscreen buffer (several MB) isn't kept for
+       details mode; a render still using it holds the lock (1.3) */
+    IExec->ObtainSemaphore(&d->lock);
+    IGraphics->FreeBitMap(d->buf);
+    d->buf = NULL;
+    d->bufW = d->bufH = 0;
+    IExec->ReleaseSemaphore(&d->lock);
+   }
 
    if(ops->ops_GInfo)
    {
@@ -1376,8 +1450,14 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
     {
      struct RastPort *rp;
      struct List *labels = d->labels;
-     /* reattach so the listbrowser recounts the selection made in icon mode */
-     IIntuition->IDoSuperMethod(cl, o, OM_SET, NULL, LISTBROWSER_Labels, ~0, TAG_DONE);
+     /* reattach so the listbrowser recounts the selection made in icon mode:
+        detach (~0), then attach again; an opSet each (the tags are its
+        ops_AttrList, there is no GadgetInfo here) (1.3) */
+     {
+      struct TagItem detach[] = { { LISTBROWSER_Labels, (uint32)~0 }, { TAG_DONE, 0 } };
+      struct opSet unset = { OM_SET, detach, NULL };
+      IIntuition->IDoSuperMethodA(cl, o, (Msg)&unset);
+     }
      {
       struct TagItem tags[] = { { LISTBROWSER_Labels, (uint32)labels }, { TAG_DONE, 0 } };
       struct opSet set = { OM_SET, tags, NULL };
@@ -1405,6 +1485,7 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
     case FILEBROWSER_HiddenColumns: *opg->opg_Storage = d->hiddenColumns; return TRUE;
     case FILEBROWSER_BackgroundPen: *opg->opg_Storage = (uint32)d->bgPen; return TRUE;
     case FILEBROWSER_IconHook:      *opg->opg_Storage = (uint32)d->iconHook; return TRUE;
+    case FILEBROWSER_Lock:          *opg->opg_Storage = (uint32)&d->lock; return TRUE;
     case FILEBROWSER_IconSize:      *opg->opg_Storage = d->iconSize; return TRUE;
    }
    if(d->mode == FBVM_ICONS)
@@ -1453,6 +1534,23 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
    if(d->mode == FBVM_ICONS) return GMR_GADGETHIT;
    break;
 
+  /* the listbrowser would answer these from its list layout, which isn't
+     on screen in icon mode (1.3) */
+  case GM_HELPTEST:
+   d = INST_DATA(cl, o);
+   if(d->mode == FBVM_ICONS) return GMR_HELPHIT;
+   break;
+
+  case GM_KEYTEST:
+   d = INST_DATA(cl, o);
+   if(d->mode == FBVM_ICONS) return FALSE; /* its keys move the list's selection; the application handles its own keys */
+   break;
+
+  case GM_QUERY:
+   d = INST_DATA(cl, o);
+   if(d->mode == FBVM_ICONS && ((struct gpQuery *)msg)->gpq_Type == GMQ_HINTINFO) return 0; /* no per-column hint */
+   break;
+
   case GM_GOACTIVE:
    d = INST_DATA(cl, o);
    if(d->mode == FBVM_ICONS) return GoActive(cl, o, (struct gpInput *)msg);
@@ -1479,8 +1577,12 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
      TopFromScroller(d);
      Redraw(d, o, ((struct gpGoInactive *)msg)->gpgi_GInfo); /* the scroller's released look */
     }
-    d->sbDrag = FALSE;
-    d->lasso = FALSE;
+    if(d->lasso)
+    {
+     /* aborted (another window, a requester): its rectangle goes (1.3) */
+     d->lasso = FALSE;
+     Redraw(d, o, ((struct gpGoInactive *)msg)->gpgi_GInfo);
+    }
     ((struct Gadget *)o)->Flags &= ~GFLG_SELECTED;
     return 0;
    }

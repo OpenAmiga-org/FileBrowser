@@ -7,7 +7,7 @@ filebrowser/--datasheet--                       filebrowser/--datasheet--
 
     NAME
 	FileBrowser -- listbrowser.gadget subclass with an icon (cell)
-	view mode. (1.2)
+	view mode. (1.3)
 
     SUPERCLASS
 	listbrowser.gadget
@@ -31,8 +31,7 @@ filebrowser/--datasheet--                       filebrowser/--datasheet--
 	flow left to right, top to bottom, using as many cell columns as fit
 	the gadget. The view only scrolls vertically, with a scroller.gadget
 	on the right, as in details mode (arrows, knob, the user's GUI
-	settings). Texts longer than the cell
-	are cropped as "Long str...".
+	settings). Texts longer than the cell are cropped as "Long str...".
 
 	Switching the view is one attribute; the list, the column info and
 	the program's event handling stay as they are:
@@ -44,7 +43,9 @@ filebrowser/--datasheet--                       filebrowser/--datasheet--
 	AmigaOS 4.1. The class uses the global interface pointers of the
 	program: IExec, IIntuition, IGraphics, ILayers, IUtility, IIcon and
 	IListBrowser must be valid before MakeFileBrowserClass() is called
-	and while any FileBrowser object exists.
+	and while any FileBrowser object exists. The icon view's scroll
+	bar is a scroller.gadget (part of the OS); without it the view has
+	no scroll bar (the wheel still scrolls).
 
     METHODS
 	OM_NEW, OM_DISPOSE -- Passed to the superclass; the class data for
@@ -60,7 +61,15 @@ filebrowser/--datasheet--                       filebrowser/--datasheet--
 
 	GM_RENDER, GM_HITTEST, GM_GOACTIVE, GM_HANDLEINPUT,
 	GM_HANDLESCROLL, GM_GOINACTIVE -- Handled here in icon mode, passed
-	    to listbrowser.gadget in details mode.
+	    to listbrowser.gadget in details mode. In icon mode they are
+	    called with FILEBROWSER_Lock held. (1.3)
+
+	GM_HELPTEST, GM_KEYTEST, GM_QUERY -- In icon mode GM_HELPTEST
+	    answers GMR_HELPHIT anywhere in the gadget, GM_KEYTEST answers
+	    FALSE (the program handles keys itself) and GM_QUERY with
+	    GMQ_HINTINFO gives no hint of its own; the ListBrowser would
+	    answer them from its list layout, which isn't shown. Other
+	    queries and details mode: passed to listbrowser.gadget. (1.3)
 
 	All other methods are passed to listbrowser.gadget.
 
@@ -134,6 +143,26 @@ filebrowser/--datasheet--                       filebrowser/--datasheet--
 
 	    Applicability is (OM_NEW, OM_SET, OM_GET)
 
+	FILEBROWSER_Lock (struct SignalSemaphore *) (1.3)
+	    A semaphore the gadget holds while it handles input or renders
+	    in icon mode (also from input.device). Obtain it around freeing
+	    anything the gadget may be drawing: nodes, their images, and
+	    icons returned by FILEBROWSER_IconHook. While you hold it, call
+	    nothing else: no gadget, layer or Intuition calls (the gadget
+	    may be waiting for it inside such a call).
+
+	    To free the list: detach it first with LISTBROWSER_Labels ~0
+	    (outside the semaphore), then free the nodes holding it:
+
+	        struct SignalSemaphore *lock = NULL;
+	        GetAttr(FILEBROWSER_Lock, gad, (uint32 *)&lock);
+	        SetGadgetAttrs(gad, win, NULL, LISTBROWSER_Labels, ~0, TAG_DONE);
+	        ObtainSemaphore(lock);
+	        FreeListBrowserList(&list);
+	        ReleaseSemaphore(lock);
+
+	    Applicability is (OM_GET)
+
     NOTES
 	In icon mode these ListBrowser attributes keep working, and
 	selections carry over when the view mode changes:
@@ -154,11 +183,24 @@ filebrowser/--datasheet--                       filebrowser/--datasheet--
 	   own drag & drop works as in details mode. Pressing on a cell of a
 	   multiple selection keeps the selection; releasing without moving
 	   narrows it to that cell.
-	 - The mouse wheel scrolls the view.
+	 - The mouse wheel scrolls the view. A selection box keeps
+	   scrolling the view while the pointer rests above or below it.
+	   (1.3)
+	 - A double-click still counts when the list is attached again
+	   between the two clicks (for example a refresh with new images),
+	   as long as the clicked node is still in it. (1.3)
+
+	On release of a click in icon mode the gadget sends OM_NOTIFY with
+	GA_ID, LISTBROWSER_Selected and LISTBROWSER_SelectedNode, so an
+	ICA_TARGET hears of the selection as in details mode. (1.3)
+
+	GA_Disabled: icon mode draws the usual ghosting pattern over the
+	gadget. (1.3)
 
 	The cells are drawn into an offscreen bitmap and blitted in one go,
 	so scrolling doesn't flicker. Without memory for the buffer they are
-	drawn directly. Everything icon mode draws is clipped to the gadget
+	drawn directly. The buffer is freed when the gadget goes back to
+	details mode. Everything icon mode draws is clipped to the gadget
 	and to the inside of the window's borders.
 
     BUGS

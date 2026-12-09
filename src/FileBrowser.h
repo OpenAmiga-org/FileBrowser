@@ -19,6 +19,7 @@
 **  2026-11-15 orgin, 1.0: FILEBROWSER_VERSION/REVISION, public domain
 **  2026-11-15 orgin, 1.1
 **  2026-11-16 orgin, 1.2: scroller.gadget in icon mode, drawing clipped
+**  2026-12-09 orgin, 1.3: FILEBROWSER_Lock, ghosted look, OM_NOTIFY, fixes
 */
 
 #ifndef FILEBROWSER_H
@@ -26,9 +27,9 @@
 
 #include <intuition/classes.h>
 
-/* The release this header belongs to (1.2) */
+/* The release this header belongs to (1.3) */
 #define FILEBROWSER_VERSION  1
-#define FILEBROWSER_REVISION 2
+#define FILEBROWSER_REVISION 3
 
 #define FILEBROWSER_Dummy        (TAG_USER + 0x46420000) /* 'FB' */
 
@@ -61,6 +62,14 @@
    Default 0: no fixed box, every icon at its original size and the box as
    large as the largest one shown. */
 #define FILEBROWSER_IconSize     (FILEBROWSER_Dummy + 6)
+
+/* (struct SignalSemaphore *, G) Held by the gadget while it handles input
+   or renders (also from input.device). The application obtains it around
+   freeing what the gadget may be drawing (nodes, icons from
+   FILEBROWSER_IconHook) and calls nothing else while it holds it: no
+   gadget, layer or Intuition calls. Detach the list (LISTBROWSER_Labels ~0)
+   before freeing it, outside the semaphore. */
+#define FILEBROWSER_Lock         (FILEBROWSER_Dummy + 7)
 
 enum
 {

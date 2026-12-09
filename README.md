@@ -92,6 +92,13 @@ the changelog here.
 ## Changelog
 
 <!-- changelog start: made by tools/update_readme.py from package/FileBrowser.readme -->
+- **1.3** (2026-12-09):
+  - New `FILEBROWSER_Lock`: a semaphore the gadget holds while it handles input or draws, also from input.device. Obtain it around freeing nodes, images and icons the gadget may be drawing (see the Autodoc); before, a list freed at the wrong moment could be drawn after it was gone.
+  - Going back to details mode passed the attributes in the wrong place of the OM_SET message.
+  - Icon view: icons larger than their cell are kept inside it, the scroll bar sits at its real width, a disabled gadget looks ghosted, and the offscreen buffer is freed in details mode.
+  - Icon view: a click sends OM_NOTIFY with the selection, as in details mode; help, key and hint questions are no longer answered from the hidden list layout.
+  - A selection box keeps scrolling while the pointer rests past the top or bottom; an aborted one is erased; a double-click survives the list being attached again; a click right after the list changed no longer reads a node that isn't there; OM_UPDATE keeps its flags.
+  - The hand-drawn scroll bar for a missing scroller.gadget is gone (scroller.gadget is part of the OS).
 - **1.2** (2026-11-16):
   - Icon view uses a scroller.gadget for its scroll bar, so it looks and works like the one in details mode (arrows, knob, GUI settings). The class opens `gadgets/scroller.gadget`; without it the old bar is drawn.
   - Everything icon view draws is clipped to the gadget and to the inside of the window's borders: a scroll bar piece was once left on a window's status bar and border.
