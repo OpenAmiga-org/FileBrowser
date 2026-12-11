@@ -43,7 +43,7 @@
 #include "FileBrowser.h"
 
 static const char __attribute__((used)) verstag[] =
- "\0$VER: FileBrowserDemo 1.3 (9.12.2026)\0";
+ "\0$VER: FileBrowserDemo 1.4 (11.12.2026)\0";
 
 /* Interfaces used by the FileBrowser class and by this program */
 struct Library *IntuitionBase, *GfxBase, *LayersBase, *UtilityBase, *IconBase;

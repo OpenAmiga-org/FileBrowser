@@ -20,6 +20,7 @@
 **  2026-11-15 orgin, 1.1
 **  2026-11-16 orgin, 1.2: scroller.gadget in icon mode, drawing clipped
 **  2026-12-09 orgin, 1.3: FILEBROWSER_Lock, ghosted look, OM_NOTIFY, fixes
+**  2026-12-11 orgin, 1.4: lock order, a detach forgets the last click
 */
 
 #ifndef FILEBROWSER_H
@@ -29,7 +30,7 @@
 
 /* The release this header belongs to (1.3) */
 #define FILEBROWSER_VERSION  1
-#define FILEBROWSER_REVISION 3
+#define FILEBROWSER_REVISION 4
 
 #define FILEBROWSER_Dummy        (TAG_USER + 0x46420000) /* 'FB' */
 
@@ -68,7 +69,9 @@
    freeing what the gadget may be drawing (nodes, icons from
    FILEBROWSER_IconHook) and calls nothing else while it holds it: no
    gadget, layer or Intuition calls. Detach the list (LISTBROWSER_Labels ~0)
-   before freeing it, outside the semaphore. */
+   before freeing it, outside the semaphore. The gadget takes the window's
+   layer before the semaphore. A detach forgets the last click, so a
+   double-click never spans rows that were freed in between (1.4). */
 #define FILEBROWSER_Lock         (FILEBROWSER_Dummy + 7)
 
 enum

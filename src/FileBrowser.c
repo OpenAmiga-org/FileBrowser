@@ -59,6 +59,11 @@
 **             on a click; OM_UPDATE's flags kept; the offscreen buffer is
 **             freed in details mode; the hand-drawn fallback scroll bar is
 **             gone (scroller.gadget is required)
+**  2026-12-11 orgin, 1.4: input handling takes the window's layer before
+**             the semaphore (the same order as a render from RefreshGList:
+**             no deadlock); a new list is attached under the semaphore; a
+**             detached list forgets the last click (a new row at a freed
+**             row's address no longer counts as its double-click)
 */
 
 #include <exec/types.h>
@@ -913,11 +918,19 @@ static BOOL SetAttrs(struct FBData *d, struct TagItem *tags, BOOL *modeChanged)
     redraw = TRUE;
     break;
    case LISTBROWSER_Labels:
+    /* under the lock: input handling reads d->labels more than once (1.4) */
+    IExec->ObtainSemaphore(&d->lock);
     d->labels = (tag->ti_Data == (uint32)~0) ? NULL : (struct List *)tag->ti_Data;
     d->selIndex = -1;
     d->selNode = NULL;
-    /* the same rows attached again (a thumbnail came in): a double-click
-       across it still counts; a row that is gone doesn't (1.3) */
+    /* a detach (~0) means the rows may be freed: a new row can get the
+       same address, so the last click is forgotten (1.4). The same rows
+       attached again (a thumbnail came in): a double-click across it
+       still counts; a row that is gone doesn't (1.3) */
+    if(d->labels == NULL)
+    {
+     d->lastClickNode = NULL;
+    }
     if(d->lastClickNode != NULL)
     {
      struct Node *n = NULL;
@@ -928,6 +941,7 @@ static BOOL SetAttrs(struct FBData *d, struct TagItem *tags, BOOL *modeChanged)
      }
      d->lastClickNode = n;
     }
+    IExec->ReleaseSemaphore(&d->lock);
     redraw = TRUE;
     break;
    case LISTBROWSER_MultiSelect:
@@ -1341,23 +1355,40 @@ static uint32 DispatchMethod(Class *cl, Object *o, Msg msg);
 ** FILEBROWSER_Lock semaphore, so the application can't free nodes or icons
 ** while they are drawn (1.3). OM_SET/OM_UPDATE don't: they may render with
 ** the application's task while it holds layer locks, and the application
-** never holds the semaphore over gadget calls.
+** never holds the semaphore over gadget calls. The order is always the
+** layer, then the semaphore (1.4).
 */
 static uint32 Dispatch(Class *cl, Object *o, Msg msg)
 {
  switch(msg->MethodID)
  {
   case GM_RENDER:
-  case GM_GOACTIVE:
-  case GM_HANDLEINPUT:
-  case GM_HANDLESCROLL:
-  case GM_GOINACTIVE:
   {
    struct FBData *d = INST_DATA(cl, o);
    uint32 result;
    IExec->ObtainSemaphore(&d->lock);
    result = DispatchMethod(cl, o, msg);
    IExec->ReleaseSemaphore(&d->lock);
+   return result;
+  }
+  case GM_GOACTIVE:
+  case GM_HANDLEINPUT:
+  case GM_HANDLESCROLL:
+  case GM_GOINACTIVE:
+  {
+   /* The layer lock first, then the semaphore: a GM_RENDER from
+      RefreshGList() comes with the layer locked and then takes the
+      semaphore, so input handling that held the semaphore and then locked
+      the layer for drawing (ObtainGIRPort) could deadlock with it. The
+      nested ObtainGIRPort() calls inside are by the same task. */
+   struct FBData *d = INST_DATA(cl, o);
+   struct GadgetInfo *gi = ((struct gpInput *)msg)->gpi_GInfo;
+   struct RastPort *rp = gi ? IIntuition->ObtainGIRPort(gi) : NULL;
+   uint32 result;
+   IExec->ObtainSemaphore(&d->lock);
+   result = DispatchMethod(cl, o, msg);
+   IExec->ReleaseSemaphore(&d->lock);
+   if(rp) IIntuition->ReleaseGIRPort(rp);
    return result;
   }
   default:

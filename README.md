@@ -97,6 +97,10 @@ the changelog here.
 ## Changelog
 
 <!-- changelog start: made by tools/update_readme.py from package/FileBrowser.readme -->
+- **1.4** (2026-12-11):
+  - Input handling takes the window's layer before `FILEBROWSER_Lock`, the same order as a redraw from `RefreshGList()`: the two could lock each other up before.
+  - A new list is attached under `FILEBROWSER_Lock` (the input handling reads it more than once).
+  - Detaching the list (`LISTBROWSER_Labels` ~0) forgets the last click: a new node that got a freed node's address no longer turns a single click into a double-click.
 - **1.3** (2026-12-09):
   - New `FILEBROWSER_Lock`: a semaphore the gadget holds while it handles input or draws, also from input.device. Obtain it around freeing nodes, images and icons the gadget may be drawing (see the Autodoc); before, a list freed at the wrong moment could be drawn after it was gone.
   - Going back to details mode passed the attributes in the wrong place of the OM_SET message.
