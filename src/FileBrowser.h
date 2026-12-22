@@ -28,7 +28,7 @@
 
 #include <intuition/classes.h>
 
-/* The release this header belongs to (1.3) */
+/* The release this header belongs to (1.4) */
 #define FILEBROWSER_VERSION  1
 #define FILEBROWSER_REVISION 4
 
