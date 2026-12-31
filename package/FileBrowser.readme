@@ -1,7 +1,7 @@
 name: FileBrowser
 description: ListBrowser subclass with an icon view (dev)
-version: 1.4
-date: 11.12.2026
+version: 1.5
+date: 31.12.2026
 author: Björn Hagström
 submitter: Björn Hagström
 email:
@@ -15,7 +15,7 @@ texttype: Markdown
 distribute: yes
 hend:
 
-# FileBrowser 1.4 - a ListBrowser with an icon view
+# FileBrowser 1.5 - a ListBrowser with an icon view
 
 FileBrowser is a subclass of listbrowser.gadget that can also show its
 list as icons: each node becomes a cell with its image or icon on top and
@@ -111,6 +111,15 @@ Public domain. Use it in any program, free or commercial, change it, and
 leave out credits if you like. See `LICENSE`.
 
 ## History
+
+### 1.5 (31.12.2026)
+
+- Details mode now scrolls as fast as a plain ListBrowser (mouse wheel,
+  arrow keys and scroll bar): each step drew every row before, now only
+  the rows that come into view.
+- Get `FILEBROWSER_Lock` once, right after making the gadget, and keep the
+  pointer: during a scroll step in details mode `GetAttr()` may not answer
+  the `FILEBROWSER_` attributes (see the Autodoc).
 
 ### 1.4 (11.12.2026)
 

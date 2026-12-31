@@ -64,6 +64,11 @@ the changelog here.
   class asks it to redraw (BOOPSI classes render after OM_SET only when
   they are the object's own class, so a ListBrowser would not redraw
   itself as a superclass).
+- Details mode, scrolling: a ListBrowser draws its fast scroll steps only
+  when it is the object's own class, so for a message that only scrolls
+  the class makes it that for the one call, holding the window's layer and
+  `FILEBROWSER_Lock`. Meanwhile the gadget doesn't answer `FILEBROWSER_*`
+  attributes, so programs get `FILEBROWSER_Lock` once and keep it.
 - Icon mode: GM_RENDER, GM_HITTEST, GM_GOACTIVE, GM_HANDLEINPUT,
   GM_HANDLESCROLL and GM_GOINACTIVE are handled by the class, and OM_GET
   answers the selection attributes (Selected, SelectedNode, NumSelected,
@@ -97,6 +102,9 @@ the changelog here.
 ## Changelog
 
 <!-- changelog start: made by tools/update_readme.py from package/FileBrowser.readme -->
+- **1.5** (2026-12-31):
+  - Details mode now scrolls as fast as a plain ListBrowser (mouse wheel, arrow keys and scroll bar): each step drew every row before, now only the rows that come into view.
+  - Get `FILEBROWSER_Lock` once, right after making the gadget, and keep the pointer: during a scroll step in details mode `GetAttr()` may not answer the `FILEBROWSER_` attributes (see the Autodoc).
 - **1.4** (2026-12-11):
   - Input handling takes the window's layer before `FILEBROWSER_Lock`, the same order as a redraw from `RefreshGList()`: the two could lock each other up before.
   - A new list is attached under `FILEBROWSER_Lock` (the input handling reads it more than once).

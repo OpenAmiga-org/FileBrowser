@@ -152,11 +152,20 @@ filebrowser/--datasheet--                       filebrowser/--datasheet--
 	    may be waiting for it inside such a call). The gadget takes the
 	    window's layer before the semaphore. (1.4)
 
+	    Get it once, right after making the gadget, and keep the
+	    pointer: it stays the same as long as the gadget exists. While
+	    the gadget scrolls in details mode (maybe on input.device) it
+	    answers as a plain ListBrowser, so GetAttr() on a
+	    FILEBROWSER_* attribute may return 0 and store nothing. (1.5)
+
 	    To free the list: detach it first with LISTBROWSER_Labels ~0
 	    (outside the semaphore), then free the nodes holding it:
 
+	        /* once, after NewObject() */
 	        struct SignalSemaphore *lock = NULL;
 	        GetAttr(FILEBROWSER_Lock, gad, (uint32 *)&lock);
+
+	        /* each time the list is freed */
 	        SetGadgetAttrs(gad, win, NULL, LISTBROWSER_Labels, ~0, TAG_DONE);
 	        ObtainSemaphore(lock);
 	        FreeListBrowserList(&list);

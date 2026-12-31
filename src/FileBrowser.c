@@ -64,6 +64,8 @@
 **             no deadlock); a new list is attached under the semaphore; a
 **             detached list forgets the last click (a new row at a freed
 **             row's address no longer counts as its double-click)
+**  2026-12-31 orgin, 1.5: scrolling in details mode is as fast as in a plain
+**             listbrowser again: it draws its own scroll steps (FastScroll)
 */
 
 #include <exec/types.h>
@@ -1351,6 +1353,61 @@ static uint32 HandleScroll(Class *cl, Object *o, struct gpInput *gpi)
 static uint32 DispatchMethod(Class *cl, Object *o, Msg msg);
 
 /*
+** TRUE if an OM_SET / OM_UPDATE only scrolls the list or moves its cursor.
+*/
+static BOOL OnlyScrolls(struct TagItem *tags)
+{
+ struct TagItem *tstate = tags, *tag;
+ BOOL scrolls = FALSE;
+
+ while((tag = IUtility->NextTagItem(&tstate)))
+ {
+  switch(tag->ti_Tag)
+  {
+   case LISTBROWSER_Top:
+   case LISTBROWSER_Left:
+   case LISTBROWSER_Position:
+   case LISTBROWSER_MakeVisible:
+   case LISTBROWSER_VPropTop:
+   case LISTBROWSER_HPropTop:
+    scrolls = TRUE;
+    break;
+   case LISTBROWSER_Selected: /* the cursor keys: with MakeVisible */
+   case GA_ID:                /* comes with a notification */
+    break;
+   default:
+    return FALSE;
+  }
+ }
+ return scrolls;
+}
+
+/*
+** Details mode: let the listbrowser draw a scroll step itself (1.5).
+**
+** It moves the rows that stay in view and draws only the new ones, but only
+** when it is the object's true class; for a subclass it leaves the drawing
+** to GM_RENDER, which draws all rows (4 times slower). So it is the true
+** class during this one call. The layer and the semaphore are held (in the
+** order of Dispatch()), so nothing else draws the gadget meanwhile. Not for
+** a subclass of this class: it draws itself.
+*/
+static uint32 FastScroll(Class *cl, Object *o, struct opSet *ops)
+{
+ struct FBData *d = INST_DATA(cl, o);
+ struct RastPort *rp = IIntuition->ObtainGIRPort(ops->ops_GInfo);
+ uint32 result;
+
+ IExec->ObtainSemaphore(&d->lock);
+ OCLASS(o) = cl->cl_Super;
+ result = IIntuition->IDoMethodA(o, (Msg)ops);
+ OCLASS(o) = cl;
+ IExec->ReleaseSemaphore(&d->lock);
+ if(rp) IIntuition->ReleaseGIRPort(rp);
+ return result;
+}
+
+/*
 ** Input handling and rendering (input.device or the application) hold the
 ** FILEBROWSER_Lock semaphore, so the application can't free nodes or icons
 ** while they are drawn (1.3). OM_SET/OM_UPDATE don't: they may render with
@@ -1429,6 +1486,11 @@ static uint32 DispatchMethod(Class *cl, Object *o, Msg msg)
    struct opSet *ops = (struct opSet *)msg;
    BOOL modeChanged = FALSE, redraw;
    d = INST_DATA(cl, o);
+
+   if(d->mode == FBVM_DETAILS && OCLASS(o) == cl && ops->ops_GInfo && OnlyScrolls(ops->ops_AttrList))
+   {
+    return FastScroll(cl, o, ops);
+   }
 
    if(d->mode == FBVM_ICONS)
    {

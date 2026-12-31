@@ -21,6 +21,7 @@
 **  2026-11-16 orgin, 1.2: scroller.gadget in icon mode, drawing clipped
 **  2026-12-09 orgin, 1.3: FILEBROWSER_Lock, ghosted look, OM_NOTIFY, fixes
 **  2026-12-11 orgin, 1.4: lock order, a detach forgets the last click
+**  2026-12-31 orgin, 1.5: fast scrolling in details mode
 */
 
 #ifndef FILEBROWSER_H
@@ -28,9 +29,9 @@
 
 #include <intuition/classes.h>
 
-/* The release this header belongs to (1.4) */
+/* The release this header belongs to (1.5) */
 #define FILEBROWSER_VERSION  1
-#define FILEBROWSER_REVISION 4
+#define FILEBROWSER_REVISION 5
 
 #define FILEBROWSER_Dummy        (TAG_USER + 0x46420000) /* 'FB' */
 
@@ -71,7 +72,9 @@
    gadget, layer or Intuition calls. Detach the list (LISTBROWSER_Labels ~0)
    before freeing it, outside the semaphore. The gadget takes the window's
    layer before the semaphore. A detach forgets the last click, so a
-   double-click never spans rows that were freed in between (1.4). */
+   double-click never spans rows that were freed in between (1.4).
+   Get it once, right after making the gadget, and keep it: while the gadget
+   scrolls in details mode GetAttr() may not answer it (1.5). */
 #define FILEBROWSER_Lock         (FILEBROWSER_Dummy + 7)
 
 enum
