@@ -65,13 +65,16 @@
 **             detached list forgets the last click (a new row at a freed
 **             row's address no longer counts as its double-click)
 **  2026-12-31 orgin, 1.5: scrolling in details mode is as fast as in a plain
-**             listbrowser again: it draws its own scroll steps (FastScroll)
+**             listbrowser again: it draws its own scroll steps (FastScroll);
+**             going back to details mode leaves no bits of the icon view
+**             beside the column titles (EraseBox)
 */
 
 #include <exec/types.h>
 #include <intuition/classes.h>
 #include <intuition/gadgetclass.h>
 #include <intuition/imageclass.h>
+#include <intuition/gui.h>
 #include <intuition/cghooks.h>
 #include <intuition/screens.h>
 #include <graphics/gfxmacros.h>
@@ -181,6 +184,44 @@ static void GadgetClip(struct FBData *d, struct GadgetInfo *gi, struct Rectangle
   if(r->MinY < win->BorderTop) r->MinY = win->BorderTop;
   if(r->MaxX > win->Width - win->BorderRight - 1) r->MaxX = win->Width - win->BorderRight - 1;
   if(r->MaxY > win->Height - win->BorderBottom - 1) r->MaxY = win->Height - win->BorderBottom - 1;
+ }
+}
+
+/*
+** Give the gadget's box the window's background again (1.5). Back in details
+** mode the listbrowser doesn't paint the gap between its column titles and
+** its scroll bar: bits of the icon view's scroll bar stayed there.
+**
+** The background can be a pattern (GUI settings), which layout.gadget draws:
+** the window's layer doesn't know it, so EraseRect() alone gives a plain one.
+** It is the gadget's GA_BackFill, or else the one of windows.
+*/
+static void EraseBox(Class *cl, struct FBData *d, Object *o, struct GadgetInfo *gi, struct RastPort *rp)
+{
+ struct Gadget *g = (struct Gadget *)o;
+ struct Rectangle r;
+ struct Hook *hook = NULL, *winhook = NULL;
+
+ d->box.Left = g->LeftEdge;
+ d->box.Top = g->TopEdge;
+ d->box.Width = g->Width;
+ d->box.Height = g->Height;
+ GadgetClip(d, gi, &r);
+ if(r.MaxX < r.MinX || r.MaxY < r.MinY) return;
+
+ IIntuition->IDoSuperMethod(cl, o, OM_GET, GA_BackFill, &hook);
+ if(hook == NULL && gi->gi_DrInfo)
+ {
+  hook = winhook = IIntuition->ObtainIBackFill(gi->gi_DrInfo, BT_WINDOWBG, IDS_NORMAL, 0);
+ }
+ if(hook)
+ {
+  ILayers->DoHookClipRects(hook, rp, &r);
+  if(winhook) IIntuition->ReleaseIBackFill(winhook);
+ }
+ else
+ {
+  IGraphics->EraseRect(rp, r.MinX, r.MinY, r.MaxX, r.MaxY);
  }
 }
 
@@ -1559,6 +1600,7 @@ static uint32 DispatchMethod(Class *cl, Object *o, Msg msg)
      d->labels = labels;
      if((rp = IIntuition->ObtainGIRPort(ops->ops_GInfo)))
      {
+      EraseBox(cl, d, o, ops->ops_GInfo, rp);
       IIntuition->IDoSuperMethod(cl, o, GM_RENDER, ops->ops_GInfo, rp, GREDRAW_REDRAW);
       IIntuition->ReleaseGIRPort(rp);
      }

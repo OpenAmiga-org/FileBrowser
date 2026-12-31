@@ -104,6 +104,7 @@ the changelog here.
 <!-- changelog start: made by tools/update_readme.py from package/FileBrowser.readme -->
 - **1.5** (2026-12-31):
   - Details mode now scrolls as fast as a plain ListBrowser (mouse wheel, arrow keys and scroll bar): each step drew every row before, now only the rows that come into view.
+  - Going back from the icon view to details mode no longer leaves a few pixels of the icon view's scroll bar beside the column titles.
   - Get `FILEBROWSER_Lock` once, right after making the gadget, and keep the pointer: during a scroll step in details mode `GetAttr()` may not answer the `FILEBROWSER_` attributes (see the Autodoc).
 - **1.4** (2026-12-11):
   - Input handling takes the window's layer before `FILEBROWSER_Lock`, the same order as a redraw from `RefreshGList()`: the two could lock each other up before.

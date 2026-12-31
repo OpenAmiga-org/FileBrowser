@@ -117,6 +117,8 @@ leave out credits if you like. See `LICENSE`.
 - Details mode now scrolls as fast as a plain ListBrowser (mouse wheel,
   arrow keys and scroll bar): each step drew every row before, now only
   the rows that come into view.
+- Going back from the icon view to details mode no longer leaves a few
+  pixels of the icon view's scroll bar beside the column titles.
 - Get `FILEBROWSER_Lock` once, right after making the gadget, and keep the
   pointer: during a scroll step in details mode `GetAttr()` may not answer
   the `FILEBROWSER_` attributes (see the Autodoc).
